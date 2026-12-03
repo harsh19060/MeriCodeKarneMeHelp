@@ -22,6 +22,7 @@ src/
         types.ts        Module, parameter, and preview result types
         library.ts      Predefined Java syntax modules and categories
         templateEngine.ts Required-value and input validation plus deterministic substitution
+        templateEngine.test.ts Unit tests for required values, exact substitution, and metadata
 electron.vite.config.ts Build configuration for the three Electron targets
 ```
 
@@ -56,6 +57,6 @@ npm install
 npm run dev
 ```
 
-Build the desktop targets with `npm run build`. `npm run typecheck` checks TypeScript without emitting files.
+Build the desktop targets with `npm run build`. Use `npm run typecheck` for TypeScript checks and `npm test` for the template engine's unit tests.
 
 Keyboard shortcuts: `Ctrl/Cmd+N` new file, `Ctrl/Cmd+O` open file, and `Ctrl/Cmd+S` save.
