@@ -1,10 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Editor, { type OnMount } from '@monaco-editor/react'
 import type { editor } from 'monaco-editor'
 import type { SaveResult } from '../../preload'
+import { javaModules, moduleCategories } from './modules/library'
+import { renderModuleTemplate } from './modules/templateEngine'
+import type { CodeModule, ModuleCategory } from './modules/types'
 
 const welcomeCode = `// Welcome to MeriCodeKarneMeHelp
-// Create a new Java file or open one from your computer.
+// Choose a Java module or write your own code.
 
 public class Main {
     public static void main(String[] args) {
@@ -20,12 +23,34 @@ function App(): React.JSX.Element {
   const [dirty, setDirty] = useState(false)
   const [notice, setNotice] = useState('Ready to edit')
   const [cursor, setCursor] = useState({ line: 1, column: 1 })
+  const [search, setSearch] = useState('')
+  const [selectedModuleId, setSelectedModuleId] = useState<string | null>(null)
+  const [values, setValues] = useState<Record<string, string>>({})
+  const [previewReady, setPreviewReady] = useState(false)
   const editorRef = useRef<editor.IStandaloneCodeEditor | null>(null)
+  const moduleListRef = useRef<HTMLDivElement | null>(null)
   const contentRef = useRef(content)
   const filePathRef = useRef(filePath)
 
   useEffect(() => { contentRef.current = content }, [content])
   useEffect(() => { filePathRef.current = filePath }, [filePath])
+  useEffect(() => { moduleListRef.current?.scrollTo({ top: 0 }) }, [search])
+
+  const selectedModule = useMemo(
+    () => javaModules.find((item) => item.id === selectedModuleId) ?? null,
+    [selectedModuleId]
+  )
+  const rendered = useMemo(
+    () => selectedModule ? renderModuleTemplate(selectedModule, values) : null,
+    [selectedModule, values]
+  )
+  const filteredModules = useMemo(() => {
+    const query = search.trim().toLocaleLowerCase()
+    if (!query) return javaModules
+    return javaModules.filter((item) =>
+      `${item.name} ${item.category} ${item.description}`.toLocaleLowerCase().includes(query)
+    )
+  }, [search])
 
   const handleNew = useCallback(async () => {
     if (dirty && !window.confirm('Discard the unsaved changes in this file?')) return
@@ -92,11 +117,107 @@ function App(): React.JSX.Element {
       setCursor({ line: next.lineNumber, column: next.column })
     })
   }
+
   const onEditorChange = (value: string | undefined): void => {
     const nextValue = value ?? ''
     setContent(nextValue)
     setDirty(true)
     setNotice('Editing')
+  }
+
+  const chooseModule = (item: CodeModule): void => {
+    setSelectedModuleId(item.id)
+    setValues({})
+    setPreviewReady(false)
+    setNotice(`${item.name} selected`)
+  }
+
+  const updateParameter = (key: string, value: string): void => {
+    setValues((current) => ({ ...current, [key]: value }))
+    setPreviewReady(false)
+  }
+
+  const handlePreview = (): void => {
+    if (!rendered?.ok) {
+      setNotice('Fill in the required values before previewing')
+      return
+    }
+    setPreviewReady(true)
+    setNotice('Preview ready; nothing has been inserted')
+  }
+
+  const handleCancelModule = (): void => {
+    setSelectedModuleId(null)
+    setValues({})
+    setPreviewReady(false)
+    setNotice('Module cancelled')
+  }
+
+  const handleInsert = (): void => {
+    if (!selectedModule || !previewReady || !rendered?.ok) return
+    const instance = editorRef.current
+    const model = instance?.getModel()
+    const position = instance?.getPosition()
+    if (!instance || !model || !position) {
+      setNotice('Editor is not ready for insertion')
+      return
+    }
+
+    const selection = instance.getSelection()
+    const start = selection?.getStartPosition() ?? position
+    const end = selection?.getEndPosition() ?? position
+    const line = model.getLineContent(start.lineNumber)
+    const baseIndent = line.match(/^\s*/)?.[0] ?? ''
+    const insertionText = rendered.code.split('\n').map((part, index) => index === 0 ? part : `${baseIndent}${part}`).join('\n')
+    const offset = model.getOffsetAt(start)
+    const didEdit = instance.executeEdits('module-insertion', [{
+      range: {
+        startLineNumber: start.lineNumber,
+        startColumn: start.column,
+        endLineNumber: end.lineNumber,
+        endColumn: end.column
+      },
+      text: insertionText,
+      forceMoveMarkers: true
+    }])
+
+    if (!didEdit) {
+      setNotice('Could not insert the selected module')
+      return
+    }
+
+    const updatedModel = instance.getModel()
+    const insertionEnd = updatedModel?.getPositionAt(offset + insertionText.length)
+    if (insertionEnd) instance.setPosition(insertionEnd)
+    instance.focus()
+    setSelectedModuleId(null)
+    setValues({})
+    setPreviewReady(false)
+    setNotice(`${selectedModule.name} inserted; use Undo to reverse`)
+  }
+
+  const renderParameter = (item: CodeModule['parameters'][number]): React.JSX.Element => {
+    const error = rendered?.ok === false ? rendered.invalid.find((entry) => entry.id === item.id)?.message : undefined
+    const fieldId = `parameter-${item.id}`
+    const common = {
+      id: fieldId,
+      value: values[item.id] ?? '',
+      placeholder: item.placeholder,
+      onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => updateParameter(item.id, event.currentTarget.value),
+      required: item.required,
+      'aria-invalid': Boolean(error),
+      'aria-describedby': error ? `${fieldId}-error` : `${fieldId}-hint`
+    }
+
+    return (
+      <div className="parameter-field" key={item.id}>
+        <label htmlFor={fieldId}>{item.label}<span>{item.required ? 'Required' : 'Optional'}</span></label>
+        {item.kind === 'code' ? <textarea {...common} rows={item.id === 'body' || item.id === 'cases' || item.id === 'members' ? 3 : 2} spellCheck={false} /> : <input {...common} spellCheck={false} />}
+        <div className={error ? 'field-hint field-error' : 'field-hint'} id={error ? `${fieldId}-error` : `${fieldId}-hint`}>
+          {error ?? item.description}
+        </div>
+      </div>
+    )
   }
 
   return (
@@ -107,7 +228,7 @@ function App(): React.JSX.Element {
           <div><div className="brand-name">MeriCodeKarneMeHelp</div><div className="brand-caption">JAVA WORKSPACE</div></div>
         </div>
         <div className="top-actions">
-          <span className="saved-indicator"><span className={dirty ? 'status-dot unsaved' : 'status-dot'} />{dirty ? 'Unsaved changes' : 'Saved'}</span>
+          <span className="saved-indicator"><span className={dirty || !filePath ? 'status-dot unsaved' : 'status-dot'} />{dirty ? 'Unsaved changes' : filePath ? 'Saved' : 'Not saved yet'}</span>
           <button className="button secondary" onClick={() => void handleOpen()}><span>↗</span> Open</button>
           <button className="button primary" onClick={() => void handleSave()}><span>↓</span> Save file <kbd>Ctrl S</kbd></button>
         </div>
@@ -123,8 +244,28 @@ function App(): React.JSX.Element {
           <div className="section-heading">YOUR FILE</div>
           <div className="file-card"><span className="java-icon">J</span><div className="file-card-copy"><strong>{fileName}</strong><span>{filePath ? 'On this computer' : 'Unsaved file'}</span></div><span className="file-menu">···</span></div>
 
-          <div className="sidebar-spacer" />
-          <div className="sidebar-note"><div className="note-icon">✳</div><strong>Built for your flow</strong><p>A calm space to focus on your Java code, one line at a time.</p></div>
+          <div className="module-library-heading"><div className="section-heading">JAVA MODULES</div><span>{filteredModules.length}</span></div>
+          <label className="module-search"><span aria-hidden="true">⌕</span><input aria-label="Search Java modules" value={search} onChange={(event) => setSearch(event.currentTarget.value)} placeholder="Search modules" /></label>
+          <div className="module-list" ref={moduleListRef} aria-label="Predefined Java modules">
+            {moduleCategories.map((category: ModuleCategory) => {
+              const entries = filteredModules.filter((item) => item.category === category)
+              if (!entries.length) return null
+              return (
+                <section className="module-group" key={category}>
+                  <div className="module-group-title">{category}<span>{entries.length}</span></div>
+                  {entries.map((item) => (
+                    <button key={item.id} className={`module-choice${selectedModuleId === item.id ? ' selected' : ''}`} title={item.description} aria-pressed={selectedModuleId === item.id} onClick={() => chooseModule(item)}>
+                      <span className="module-choice-icon">{category === 'Control flow' ? '↳' : category === 'Collections' ? '▤' : category === 'Object-oriented' ? '◇' : category === 'Exception handling' ? '!' : '›'}</span>
+                      <span>{item.name}</span>
+                    </button>
+                  ))}
+                </section>
+              )
+            })}
+            {filteredModules.length === 0 && <div className="no-modules">No modules match “{search}”.</div>}
+          </div>
+
+          <div className="sidebar-note"><div className="note-icon">✳</div><strong>Preview before inserting</strong><p>Values come only from what you enter. Nothing is added until you confirm.</p></div>
           <div className="profile-row"><div className="avatar">M</div><div><strong>Local workspace</strong><span>Files stay on your device</span></div><span className="more">···</span></div>
         </aside>
 
@@ -165,11 +306,45 @@ function App(): React.JSX.Element {
           <div className="editor-footer"><span><span className="footer-dot" /> {notice}</span><span>UTF-8 <i /> LF <i /> Java</span></div>
         </section>
 
-        <aside className="assistant-panel panel">
-          <div className="assistant-header"><div><div className="section-heading">CODE TOOLS</div><h2>Make it yours</h2></div><span className="sparkle">✳</span></div>
-          <div className="empty-state"><div className="empty-illustration"><div className="illustration-card card-back">{ }</div><div className="illustration-card card-front"><span className="mini-line purple"/><span className="mini-line blue"/><span className="mini-line green"/><span className="mini-line muted"/></div><span className="illustration-spark">✦</span></div><h3>Your tools, right here</h3><p>Pick a code module to get started. Your editor is ready whenever you are.</p></div>
-          <div className="coming-soon"><div className="coming-icon">⌘</div><div><strong>Code modules</strong><span>Reusable Java building blocks</span></div><span className="coming-badge">COMING SOON</span></div>
-          <div className="panel-tip"><span>✦</span><p><strong>Tip</strong><br />Your work is saved locally on your device. Nothing leaves your computer.</p></div>
+        <aside className="assistant-panel panel" aria-label="Module parameters and preview">
+          {!selectedModule ? (
+            <>
+              <div className="assistant-header"><div><div className="section-heading">CODE TOOLS</div><h2>Make it yours</h2></div><span className="sparkle">✳</span></div>
+              <div className="empty-state"><div className="empty-illustration"><div className="illustration-card card-back">{ }</div><div className="illustration-card card-front"><span className="mini-line purple"/><span className="mini-line blue"/><span className="mini-line green"/><span className="mini-line muted"/></div><span className="illustration-spark">✦</span></div><h3>Choose a Java module</h3><p>Select one of the predefined modules on the left. Enter its values and preview the exact syntax before inserting.</p></div>
+              <div className="panel-tip"><span>✦</span><p><strong>Nothing inserts automatically</strong><br />You stay in control of every code change.</p></div>
+            </>
+          ) : (
+            <>
+              <div className="module-panel-header">
+                <div className="section-heading">{selectedModule.category.toUpperCase()}</div>
+                <button className="close-module" aria-label="Cancel selected module" onClick={handleCancelModule}>×</button>
+                <h2>{selectedModule.name}</h2>
+                <p>{selectedModule.description}</p>
+              </div>
+
+              <div className="parameters-heading"><span>PARAMETERS</span><span>{selectedModule.parameters.length} fields</span></div>
+              <div className="parameter-list">{selectedModule.parameters.map(renderParameter)}</div>
+
+              <div className="preview-section">
+                <div className="preview-heading"><span>PREVIEW</span><span>{previewReady && rendered?.ok ? 'Ready to insert' : 'Not inserted'}</span></div>
+                {!previewReady || !rendered?.ok ? (
+                  <div className="preview-empty">Enter the required values, then preview the exact template.</div>
+                ) : (
+                  <pre className="code-preview" aria-label="Generated syntax preview"><code>{rendered.code}</code></pre>
+                )}
+              </div>
+
+              <div className="module-actions">
+                <button className="button secondary cancel-button" onClick={handleCancelModule}>Cancel</button>
+                {!previewReady ? (
+                  <button className="button primary preview-button" onClick={handlePreview} disabled={!rendered?.ok}>Preview syntax</button>
+                ) : (
+                  <button className="button primary preview-button" onClick={handleInsert} disabled={!rendered?.ok}>Insert at cursor</button>
+                )}
+              </div>
+              <div className="insertion-hint">Insertion replaces a selected range or uses the current cursor. Undo is available in the editor.</div>
+            </>
+          )}
         </aside>
       </div>
 
