@@ -110,6 +110,23 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 .module-panel-header p { color: #8f998e; font-size: 10px; line-height: 1.5; margin: 6px 0 0; }
 .close-module { position: absolute; top: -5px; right: -5px; width: 25px; height: 25px; border: 0; border-radius: 5px; color: #96a095; background: transparent; font-size: 18px; }
 .close-module:hover { background: #252b25; }
+.speech-panel { flex: none; padding: 10px 0 12px; border-bottom: 1px solid #2a302a; }
+.speech-controls { display: flex; align-items: flex-end; gap: 8px; }
+.speech-language { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 5px; color: #a4ada1; font-size: 9px; }
+.speech-language select { width: 100%; height: 32px; border: 1px solid #343a34; border-radius: 5px; outline: none; background: #101311; color: #e0e8dc; padding: 0 7px; font-size: 9px; }
+.speech-language select:focus { border-color: #91bd63; }
+.listen-button { flex: none; height: 32px; justify-content: center; font-size: 9px; padding: 0 9px; }
+.mic-icon { color: #d7f3ad; font-size: 9px; }
+.listening-button { background: #512e2b; border: 1px solid #77433e; color: #ffe2dc; }
+.listening-button .mic-icon { color: #ff9b89; }
+.speech-disclosure { margin-top: 7px; color: #788376; font-size: 8px; line-height: 1.45; }
+.speech-status { margin-top: 7px; color: #b7d99a; font-size: 9px; line-height: 1.45; }
+.speech-status.speech-error { color: #e29283; }
+.recognized-transcript { margin-top: 8px; padding: 7px 8px; border: 1px solid #313a30; border-radius: 5px; background: #111511; }
+.recognized-transcript strong, .speech-summary strong { display: block; color: #aab5a5; font-size: 8px; margin-bottom: 3px; }
+.recognized-transcript p { color: #d5ddd1; font-size: 9px; line-height: 1.4; margin: 0; overflow-wrap: anywhere; }
+.speech-summary { display: flex; flex-direction: column; gap: 6px; margin-top: 7px; }
+.speech-summary span { display: block; color: #899387; font-size: 8px; line-height: 1.4; overflow-wrap: anywhere; }
 .parameters-heading, .preview-heading { flex: none; display: flex; align-items: center; justify-content: space-between; padding: 13px 0 7px; color: #a2ab9f; font-size: 9px; font-weight: 700; letter-spacing: .8px; }
 .parameters-heading > span:last-child, .preview-heading > span:last-child { color: #7d887b; font-size: 8px; font-weight: 500; letter-spacing: 0; }
 .parameter-list { display: flex; flex-direction: column; gap: 10px; }

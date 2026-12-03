@@ -11,6 +11,7 @@ export interface ModuleParameter {
   id: string
   label: string
   description: string
+  voiceAliases: string[]
   kind: ParameterKind
   required: boolean
   placeholder: string

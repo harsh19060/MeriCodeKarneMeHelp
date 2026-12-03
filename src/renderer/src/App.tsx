@@ -5,6 +5,9 @@ import type { SaveResult } from '../../preload'
 import { javaModules, moduleCategories } from './modules/library'
 import { renderModuleTemplate } from './modules/templateEngine'
 import type { CodeModule, ModuleCategory } from './modules/types'
+import { mapSpeechToParameters } from './voice/speechMapping'
+import { createSpeechRecognizer } from './voice/speechRecognition'
+import type { SpeechRecognizer } from './voice/speechRecognition'
 
 const welcomeCode = `// Welcome to MeriCodeKarneMeHelp
 // Choose a Java module or write your own code.
@@ -27,14 +30,21 @@ function App(): React.JSX.Element {
   const [selectedModuleId, setSelectedModuleId] = useState<string | null>(null)
   const [values, setValues] = useState<Record<string, string>>({})
   const [previewReady, setPreviewReady] = useState(false)
+  const [speechLanguage, setSpeechLanguage] = useState('en-IN')
+  const [speechState, setSpeechState] = useState<'idle' | 'requesting' | 'listening' | 'processing' | 'recognized' | 'error'>('idle')
+  const [speechTranscript, setSpeechTranscript] = useState('')
+  const [speechMapping, setSpeechMapping] = useState<ReturnType<typeof mapSpeechToParameters> | null>(null)
+  const [speechMessage, setSpeechMessage] = useState('')
   const editorRef = useRef<editor.IStandaloneCodeEditor | null>(null)
   const moduleListRef = useRef<HTMLDivElement | null>(null)
+  const speechRecognizerRef = useRef<SpeechRecognizer | null>(null)
   const contentRef = useRef(content)
   const filePathRef = useRef(filePath)
 
   useEffect(() => { contentRef.current = content }, [content])
   useEffect(() => { filePathRef.current = filePath }, [filePath])
   useEffect(() => { moduleListRef.current?.scrollTo({ top: 0 }) }, [search])
+  useEffect(() => () => speechRecognizerRef.current?.abort(), [])
 
   const selectedModule = useMemo(
     () => javaModules.find((item) => item.id === selectedModuleId) ?? null,
@@ -126,6 +136,12 @@ function App(): React.JSX.Element {
   }
 
   const chooseModule = (item: CodeModule): void => {
+    speechRecognizerRef.current?.abort()
+    speechRecognizerRef.current = null
+    setSpeechState('idle')
+    setSpeechTranscript('')
+    setSpeechMapping(null)
+    setSpeechMessage('')
     setSelectedModuleId(item.id)
     setValues({})
     setPreviewReady(false)
@@ -147,10 +163,94 @@ function App(): React.JSX.Element {
   }
 
   const handleCancelModule = (): void => {
+    speechRecognizerRef.current?.abort()
+    speechRecognizerRef.current = null
+    setSpeechState('idle')
+    setSpeechTranscript('')
+    setSpeechMapping(null)
+    setSpeechMessage('')
     setSelectedModuleId(null)
     setValues({})
     setPreviewReady(false)
     setNotice('Module cancelled')
+  }
+
+  const handleSpeechError = (error: string): void => {
+    const message = error === 'not-allowed' || error === 'service-not-allowed'
+      ? 'Microphone or speech service permission was denied.'
+      : error === 'no-speech'
+        ? 'No speech was detected. Try again or enter values manually.'
+        : error === 'network'
+          ? 'The speech service is unavailable. Check your internet connection or enter values manually.'
+          : error === 'audio-capture'
+            ? 'No microphone is available. Check the device and its permissions.'
+            : error === 'language-not-supported'
+              ? 'Speech recognition does not support the selected language on this device.'
+              : `Speech recognition stopped: ${error}.`
+    setSpeechState('error')
+    setSpeechMessage(message)
+    speechRecognizerRef.current = null
+  }
+
+  const handleListen = async (): Promise<void> => {
+    if (!selectedModule) return
+    if (speechState === 'listening') {
+      setSpeechState('processing')
+      setSpeechMessage('Finishing speech recognition…')
+      speechRecognizerRef.current?.stop()
+      return
+    }
+
+    const recognizer = createSpeechRecognizer(speechLanguage)
+    if (!recognizer) {
+      setSpeechState('error')
+      setSpeechMessage('Web Speech recognition is not available in this Electron runtime.')
+      return
+    }
+
+    setSpeechState('requesting')
+    setSpeechTranscript('')
+    setSpeechMapping(null)
+    setSpeechMessage('Requesting microphone access…')
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      stream.getTracks().forEach((track) => track.stop())
+      speechRecognizerRef.current = recognizer
+      setSpeechState('listening')
+      setSpeechMessage('Listening. Say parameter labels and values, then pause.')
+      recognizer.start({
+        onTranscript: (transcript) => {
+          const mapping = mapSpeechToParameters(selectedModule, transcript)
+          setSpeechTranscript(transcript)
+          setSpeechMapping(mapping)
+          if (!mapping.moduleMismatch) {
+            setValues((current) => ({ ...current, ...mapping.values }))
+            setPreviewReady(false)
+          }
+          setSpeechState('recognized')
+          if (mapping.moduleMismatch) {
+            setSpeechMessage(`You said “${mapping.moduleMismatch}”, but “${selectedModule.name}” is selected. No values were applied.`)
+          } else if (mapping.ambiguous.length) {
+            setSpeechMessage('Some fields had conflicting spoken values. Review them and fill those fields manually.')
+          } else if (!Object.keys(mapping.values).length) {
+            setSpeechMessage('No parameter labels were recognized. Review the transcript or enter values manually.')
+          } else {
+            setSpeechMessage('Recognized values are filled in. Review every field and preview before inserting.')
+          }
+        },
+        onError: handleSpeechError,
+        onEnd: () => {
+          speechRecognizerRef.current = null
+          setSpeechState((current) => current === 'listening' || current === 'processing' ? 'idle' : current)
+          setSpeechMessage((current) => current.startsWith('Listening.') || current.startsWith('Finishing speech')
+            ? 'Listening stopped. Review the values or enter them manually.'
+            : current)
+        }
+      })
+    } catch (error) {
+      const name = error instanceof DOMException ? error.name : ''
+      handleSpeechError(name === 'NotAllowedError' ? 'not-allowed' : name === 'NotFoundError' ? 'audio-capture' : 'microphone-error')
+    }
   }
 
   const handleInsert = (): void => {
@@ -321,6 +421,33 @@ function App(): React.JSX.Element {
                 <h2>{selectedModule.name}</h2>
                 <p>{selectedModule.description}</p>
               </div>
+
+              <section className="speech-panel" aria-label="Voice parameter input">
+                <div className="speech-controls">
+                  <label className="speech-language">Language
+                    <select value={speechLanguage} onChange={(event) => setSpeechLanguage(event.currentTarget.value)} disabled={speechState === 'listening' || speechState === 'requesting'}>
+                      <option value="en-IN">English (India)</option>
+                      <option value="hi-IN">Hindi (India)</option>
+                    </select>
+                  </label>
+                  <button className={`button ${speechState === 'listening' ? 'listening-button' : 'secondary'} listen-button`} onClick={() => void handleListen()} disabled={speechState === 'requesting' || speechState === 'processing'}>
+                    <span className="mic-icon" aria-hidden="true">{speechState === 'listening' ? '■' : '●'}</span>
+                    {speechState === 'listening' ? 'Stop listening' : speechState === 'requesting' ? 'Requesting…' : 'Speak values'}
+                  </button>
+                </div>
+                <div className="speech-disclosure">Microphone starts only when you press Speak. Web Speech may send audio to its recognition service; this app does not save recordings.</div>
+                {speechMessage && <div className={`speech-status ${speechState === 'error' ? 'speech-error' : ''}`} role="status" aria-live="polite">{speechMessage}</div>}
+                {speechTranscript && (
+                  <div className="recognized-transcript"><strong>Recognized speech</strong><p>{speechTranscript}</p></div>
+                )}
+                {speechMapping && !speechMapping.moduleMismatch && (
+                  <div className="speech-summary">
+                    {Object.keys(speechMapping.values).length > 0 && <div><strong>Mapped values</strong><span>{selectedModule.parameters.filter((item) => speechMapping.values[item.id]).map((item) => `${item.label}: ${speechMapping.values[item.id]}`).join(' · ')}</span></div>}
+                    {speechMapping.missing.length > 0 && <div><strong>Still needed</strong><span>{speechMapping.missing.map((key) => selectedModule.parameters.find((item) => item.id === key)?.label ?? key).join(', ')}</span></div>}
+                    {speechMapping.ambiguous.length > 0 && <div><strong>Needs clarification</strong><span>{speechMapping.ambiguous.map((key) => selectedModule.parameters.find((item) => item.id === key)?.label ?? key).join(', ')}</span></div>}
+                  </div>
+                )}
+              </section>
 
               <div className="parameters-heading"><span>PARAMETERS</span><span>{selectedModule.parameters.length} fields</span></div>
               <div className="parameter-list">{selectedModule.parameters.map(renderParameter)}</div>

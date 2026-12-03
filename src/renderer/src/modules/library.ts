@@ -6,19 +6,28 @@ const parameter = (
   kind: ParameterKind,
   placeholder: string,
   description: string,
-  required = true
-): ModuleParameter => ({ id, label, kind, placeholder, description, required })
+  required = true,
+  voiceAliases: string[] = []
+): ModuleParameter => ({
+  id,
+  label,
+  kind,
+  placeholder,
+  description,
+  required,
+  voiceAliases: [...new Set([id.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase(), label.toLowerCase(), ...voiceAliases])]
+})
 
-const id = (key: string, label: string, placeholder = 'myName', description = 'Use a Java identifier, such as a variable or method name.') =>
-  parameter(key, label, 'identifier', placeholder, description)
-const type = (key: string, label = 'Type', placeholder = 'int', description = 'Enter the Java type explicitly, such as int, String, or List<String>.') =>
-  parameter(key, label, 'type', placeholder, description)
-const expr = (key: string, label: string, placeholder: string, description: string, required = true) =>
-  parameter(key, label, 'expression', placeholder, description, required)
-const code = (key: string, label: string, placeholder = '', description = 'Enter the exact Java text to place here. This field is not generated or interpreted.', required = false) =>
-  parameter(key, label, 'code', placeholder, description, required)
-const number = (key: string, label: string, placeholder: string, description: string) =>
-  parameter(key, label, 'number', placeholder, description)
+const id = (key: string, label: string, placeholder = 'myName', description = 'Use a Java identifier, such as a variable or method name.', voiceAliases: string[] = []) =>
+  parameter(key, label, 'identifier', placeholder, description, true, voiceAliases)
+const type = (key: string, label = 'Type', placeholder = 'int', description = 'Enter the Java type explicitly, such as int, String, or List<String>.', voiceAliases: string[] = []) =>
+  parameter(key, label, 'type', placeholder, description, true, voiceAliases)
+const expr = (key: string, label: string, placeholder: string, description: string, required = true, voiceAliases: string[] = []) =>
+  parameter(key, label, 'expression', placeholder, description, required, voiceAliases)
+const code = (key: string, label: string, placeholder = '', description = 'Enter the exact Java text to place here. This field is not generated or interpreted.', required = false, voiceAliases: string[] = []) =>
+  parameter(key, label, 'code', placeholder, description, required, voiceAliases)
+const number = (key: string, label: string, placeholder: string, description: string, voiceAliases: string[] = []) =>
+  parameter(key, label, 'number', placeholder, description, true, voiceAliases)
 
 const module = (
   key: string,
@@ -45,7 +54,7 @@ export const javaModules: CodeModule[] = [
   module('array-declaration', 'Array declaration', 'Basic', 'Declare an array with the supplied type, name, and size.', '{{type}}[] {{name}} = new {{type}}[{{size}}];', [type('type'), id('name', 'Array name'), number('size', 'Array size', '10', 'Enter a non-negative whole number.')]),
   module('array-initialization', 'Array initialization', 'Basic', 'Initialize an array with the exact comma-separated values you supply.', '{{type}}[] {{name}} = { {{values}} };', [type('type'), id('name', 'Array name'), expr('values', 'Values', '1, 2, 3', 'Enter the Java values exactly as they should appear, separated by commas.')]),
 
-  module('for-loop', 'For loop', 'Control flow', 'Create a counted loop. Start, limit, and update are all supplied by you.', 'for (int {{variable}} = {{start}}; {{variable}} < {{limit}}; {{increment}}) {\n    \n}\n', [id('variable', 'Loop variable', 'i'), expr('start', 'Start value', '0', 'Enter the starting expression explicitly.'), expr('limit', 'Limit expression', 'length', 'Enter the expression used as the exclusive upper bound.'), expr('increment', 'Update expression', 'i++', 'Enter the exact update expression.')]),
+  module('for-loop', 'For loop', 'Control flow', 'Create a counted loop. Start, limit, and update are all supplied by you.', 'for (int {{variable}} = {{start}}; {{variable}} < {{limit}}; {{increment}}) {\n    \n}\n', [id('variable', 'Loop variable', 'i', undefined, ['चर', 'वेरिएबल']), expr('start', 'Start value', '0', 'Enter the starting expression explicitly.', true, ['शुरुआत', 'शुरू']), expr('limit', 'Limit expression', 'length', 'Enter the expression used as the exclusive upper bound.', true, ['सीमा']), expr('increment', 'Update expression', 'i++', 'Enter the exact update expression.', true, ['इंक्रीमेंट', 'वृद्धि'])]),
   module('enhanced-for-loop', 'Enhanced for loop', 'Control flow', 'Create an enhanced for loop over the collection or array you specify.', 'for ({{type}} {{item}} : {{collection}}) {\n    \n}\n', [type('type', 'Element type'), id('item', 'Loop variable'), expr('collection', 'Collection or array', 'items', 'Enter the exact collection or array expression.')]),
   module('while-loop', 'While loop', 'Control flow', 'Create a while loop using your condition.', 'while ({{condition}}) {\n    \n}\n', [expr('condition', 'Condition', 'isReady', 'Enter the complete Java condition.')]),
   module('do-while-loop', 'Do-while loop', 'Control flow', 'Create a do-while loop using your condition.', 'do {\n    \n} while ({{condition}});\n', [expr('condition', 'Condition', 'isReady', 'Enter the complete Java condition.')]),
